@@ -554,9 +554,10 @@ _start:
                    for base, size, _, _ in SEGMENTS):
             raise SystemExit('progress cave is not in a file-backed segment')
         mark_va = PROGRESS_CAVE_VA
+        progress_symbols = kernel_symbols(args.kernel)
         with tempfile.TemporaryDirectory() as tmp:
             for sym, occurrence, mode, band, color in PROGRESS_MARKS:
-                call_va, callee = find_call(data, kernel_names, args.function, sym, occurrence)
+                call_va, callee = find_call(data, progress_symbols, args.function, sym, occurrence)
                 if struct.unpack_from('<I', data, file_offset(call_va))[0] >> 26 != 0b100101:
                     raise SystemExit(f'marker site {call_va:#x} is not BL')
                 mark_va = (mark_va + 7) & ~7
