@@ -49,8 +49,8 @@ CAVE_SIZE = 0x60
 CAVES = {1: 0xFFFFFFF00B9D0500, 2: 0xFFFFFFF00B9D0560, 3: 0xFFFFFFF00B9D05C0, 4: 0xFFFFFFF00B9D0620}
 TIMEBASE = 19200000
 
-# 24x24 px status square in the bottom-right corner (12px gap, 24px edge margin):
-# slot 0 (DarwinBoot green) at x=width-120, slot 1 (blue) at x=width-84, slot 2 (magenta) at x=width-48, y=height-48.
+# 96x96 px status squares at the bottom-left (24px margin) so they are easy to photograph.
+# slot 1 (blue) at x=24, slot 2 (magenta) at x=144, both y=height-120 (DarwinBoot green bar is on top).
 # DarwinBoot marks Args->Video[0] with bit 0 (physical-address flag), so clear it before drawing.
 # Fits in 22 insns (stage 1 = 92 B, stage 2 = 96 B == CAVE_SIZE) and clobbers only x1-x4, w6.
 PAINT = """
@@ -62,14 +62,14 @@ PAINT = """
   ldr x4, [{args}, #0x48]
   subs x3, x3, #{xoff}
   b.lo 2f
-  subs x4, x4, #48
+  subs x4, x4, #{yoff}
   b.lo 2f
   madd x1, x4, x2, x1
   add x1, x1, x3, lsl #2
   mov w6, #{color}
-  mov x4, #24
+  mov x4, #{rows}
 1:
-  mov x3, #96
+  mov x3, #{span}
 3:
   subs x3, x3, #4
   str w6, [x1, x3]
@@ -82,8 +82,8 @@ PAINT = """
 """
 
 SOURCES = {
-    1: ".text\n.global _start\n_start:\n" + PAINT.format(args='x0', xoff=84, color='0xFF0000FF') + "  b target\n",
-    2: ".text\n.global _start\n_start:\n" + PAINT.format(args='x20', xoff=48, color='0xFFFF00FF')
+    1: ".text\n.global _start\n_start:\n" + PAINT.format(args='x0', xoff=1176, yoff=120, rows=96, span=384, color='0xFF0000FF') + "  b target\n",
+    2: ".text\n.global _start\n_start:\n" + PAINT.format(args='x20', xoff=1056, yoff=120, rows=96, span=384, color='0xFFFF00FF')
        + "  msr SCTLR_EL1, x0\n  b target\n",
     3: """.text
 .global _start
