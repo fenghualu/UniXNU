@@ -51,10 +51,12 @@ TIMEBASE = 19200000
 
 # 24x24 px status square in the bottom-right corner (12px gap, 24px edge margin):
 # slot 0 (DarwinBoot green) at x=width-120, slot 1 (blue) at x=width-84, slot 2 (magenta) at x=width-48, y=height-48.
+# DarwinBoot marks Args->Video[0] with bit 0 (physical-address flag), so clear it before drawing.
 # Fits in 22 insns (stage 1 = 92 B, stage 2 = 96 B == CAVE_SIZE) and clobbers only x1-x4, w6.
 PAINT = """
   ldr x1, [{args}, #0x28]
   cbz x1, 2f
+  bic x1, x1, #1
   ldr x2, [{args}, #0x38]
   ldr x3, [{args}, #0x40]
   ldr x4, [{args}, #0x48]
@@ -64,8 +66,7 @@ PAINT = """
   b.lo 2f
   madd x1, x4, x2, x1
   add x1, x1, x3, lsl #2
-  movz w6, #{lo}
-  movk w6, #{hi}, lsl #16
+  mov w6, #{color}
   mov x4, #24
 1:
   mov x3, #96
@@ -81,8 +82,8 @@ PAINT = """
 """
 
 SOURCES = {
-    1: ".text\n.global _start\n_start:\n" + PAINT.format(args='x0', xoff=84, lo='0x00FF', hi='0xFF00') + "  b target\n",
-    2: ".text\n.global _start\n_start:\n" + PAINT.format(args='x20', xoff=48, lo='0x00FF', hi='0xFFFF')
+    1: ".text\n.global _start\n_start:\n" + PAINT.format(args='x0', xoff=84, color='0xFF0000FF') + "  b target\n",
+    2: ".text\n.global _start\n_start:\n" + PAINT.format(args='x20', xoff=48, color='0xFFFF00FF')
        + "  msr SCTLR_EL1, x0\n  b target\n",
     3: """.text
 .global _start
