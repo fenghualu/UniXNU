@@ -266,6 +266,66 @@ def panic_common_entry(workdir, code, load):
     return entry
 
 
+# j606f progress bands (enabled by UNIXNU_PROGRESS_BANDS=1).  Each entry is
+# (callee symbol, occurrence, mode, band index, 0xAARRGGBB colour).
+# mode 'after' replaces `bl callee` with a BL to a stub that calls callee, paints
+# the band through the kernel's direct map of the frame buffer, then returns.
+# mode 'before' paints first and tail-branches to callee (x0 argument preserved).
+PROGRESS_ARGS_COPY = 0xfffffff00716acf0   # __DATA_CONST copy of boot_args made by arm_init
+PROGRESS_CAVE_VA = 0xfffffff007a15cd0     # zero tail padding of __TEXT_EXEC (0x2330 bytes)
+PROGRESS_MARKS = [
+    ('_PE_init_platform', 1, 'after', 3, 0xFF00FFFF),
+    ('_cpu_bootstrap', 1, 'after', 4, 0xFFFFFF00),
+    ('_processor_bootstrap', 1, 'after', 5, 0xFFFF8000),
+    ('_arm_vm_init', 1, 'after', 6, 0xFFFF0000),
+    ('_serial_init', 1, 'after', 7, 0xFFFFFFFF),
+    ('_kernel_startup_initialize_upto', 1, 'after', 8, 0xFF00FF00),
+    ('_machine_startup', 1, 'before', 9, 0xFF8000FF),
+]
+PROGRESS_PAINT = """
+  ldr x1, [x20, #0x28]
+  tbz x1, #0, 2f
+  ldr x2, [x20, #8]
+  ldr x3, [x20, #0x10]
+  sub x2, x2, x3
+  add x1, x1, x2
+2:
+  bic x1, x1, #3
+  ldr x2, [x20, #0x38]
+  ldr x3, [x20, #0x48]
+  mul x2, x2, x3
+  lsr x2, x2, #4
+  bic x2, x2, #7
+  mov x4, #{band}
+  mul x5, x2, x4
+  add x1, x1, x5
+  mov w6, #{color}
+1:
+  stp w6, w6, [x1], #8
+  subs x2, x2, #8
+  b.hi 1b
+  dsb sy
+"""
+
+def progress_source(mode, band, color):
+    paint = PROGRESS_PAINT.format(band=band, color=hex(color))
+    if mode == 'after':
+        return (".text\n.global _start\n_start:\n"
+                "  stp x20, x30, [sp, #-0x10]!\n"
+                "  ldr x20, =%#x\n"
+                "  bl callee\n" % PROGRESS_ARGS_COPY
+                + paint +
+                "  ldp x20, x30, [sp], #0x10\n"
+                "  ret\n  .ltorg\n")
+    if mode == 'before':
+        return (".text\n.global _start\n_start:\n"
+                "  str x20, [sp, #-0x10]!\n"
+                "  ldr x20, =%#x\n" % PROGRESS_ARGS_COPY
+                + paint +
+                "  ldr x20, [sp], #0x10\n"
+                "  b callee\n  .ltorg\n")
+    raise SystemExit('bad progress mode ' + mode)
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -356,6 +416,13 @@ def branch(from_va, to_va):
     if (to_va - from_va) % 4 or not -(1 << 25) <= delta < (1 << 25):
         raise SystemExit('Branch out of range')
     return 0x14000000 | (delta & 0x3FFFFFF)
+
+
+def branch_bl(from_va, to_va):
+    delta = (to_va - from_va) // 4
+    if (to_va - from_va) % 4 or not -(1 << 25) <= delta < (1 << 25):
+        raise SystemExit('Branch out of range')
+    return 0x94000000 | (delta & 0x3FFFFFF)
 
 
 def assemble(source, va, symbols, workdir):
@@ -482,6 +549,27 @@ _start:
             raise SystemExit('Common panic funnel is missing; refuse a partially covered panic screen')
         struct.pack_into('<I', data, file_offset(common), branch(common, common_entry))
         description += f', panic screen ({len(code):#x} bytes at {entry:#x}; common funnel at {common:#x})'
+    if os.environ.get('UNIXNU_PROGRESS_BANDS') == '1':
+        if not any(base <= PROGRESS_CAVE_VA and PROGRESS_CAVE_VA + 0x800 <= base + size
+                   for base, size, _, _ in SEGMENTS):
+            raise SystemExit('progress cave is not in a file-backed segment')
+        mark_va = PROGRESS_CAVE_VA
+        with tempfile.TemporaryDirectory() as tmp:
+            for sym, occurrence, mode, band, color in PROGRESS_MARKS:
+                call_va, callee = find_call(data, kernel_names, args.function, sym, occurrence)
+                if struct.unpack_from('<I', data, file_offset(call_va))[0] >> 26 != 0b100101:
+                    raise SystemExit(f'marker site {call_va:#x} is not BL')
+                mark_va = (mark_va + 7) & ~7
+                source = progress_source(mode, band, color)
+                code = assemble(source, mark_va, {'callee': callee}, Path(tmp))
+                if any(data[file_offset(mark_va):file_offset(mark_va) + len(code)]):
+                    raise SystemExit(f'progress cave at {mark_va:#x} is not empty')
+                data[file_offset(mark_va):file_offset(mark_va) + len(code)] = code
+                struct.pack_into('<I', data, file_offset(call_va), branch_bl(call_va, mark_va))
+                description += f', band{band} {mode} {sym}@{call_va:#x}'
+                mark_va += len(code)
+        if mark_va > PROGRESS_CAVE_VA + 0x2330:
+            raise SystemExit('progress stubs exceed the cave')
     args.kernel.write_bytes(data)
     print(f'patched {args.kernel.name}: stage 1 blue bar, stage 2 magenta bar, {description}')
 
