@@ -334,8 +334,14 @@ case "$VERIFIED_BLOCK_PROVIDER" in
       exit 1
     fi
     ;;
+  j606f-ufs)
+    case "${XNU_EXTRA_LD_ARCHIVES:-}" in
+      *j606f-ufs-block*) ;;
+      *) echo 'The j606f-ufs verified-block provider requires the j606f-ufs-block archive' >&2; exit 1 ;;
+    esac
+    ;;
   *)
-    echo 'XNU_VERIFIED_BLOCK_PROVIDER must be empty, virtio or gta4l-emmc' >&2
+    echo 'XNU_VERIFIED_BLOCK_PROVIDER must be empty, virtio, gta4l-emmc or j606f-ufs' >&2
     exit 1
     ;;
 esac
